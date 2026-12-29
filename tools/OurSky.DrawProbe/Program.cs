@@ -18,7 +18,8 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
-        var outDir = Path.Combine(FindWorkspaceRoot(), "tmp", "draw-probe");
+        var outDir = Environment.GetEnvironmentVariable("OURSKY_DRAW_PROBE_OUT");
+        if (string.IsNullOrWhiteSpace(outDir)) outDir = Path.Combine(FindWorkspaceRoot(), "tmp", "draw-probe");
         Directory.CreateDirectory(outDir);
         var report = new Dictionary<string, object?>
         {
@@ -93,14 +94,15 @@ internal static class Program
     private static string FindWorkspaceRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? gitRoot = null;
         while (dir is not null)
         {
             var parent = dir.FullName;
-            if (Directory.Exists(Path.Combine(parent, "tmp")) || Directory.Exists(Path.Combine(parent, ".git")))
-                return parent;
+            if (Directory.Exists(Path.Combine(parent, "tmp"))) return parent;
+            if (gitRoot is null && Directory.Exists(Path.Combine(parent, ".git"))) gitRoot = parent;
             dir = dir.Parent;
         }
-        return Directory.GetCurrentDirectory();
+        return gitRoot ?? Directory.GetCurrentDirectory();
     }
 
     private static int Finish(Dictionary<string, object?> report, string outDir)

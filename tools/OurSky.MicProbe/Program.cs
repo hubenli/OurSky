@@ -268,14 +268,15 @@ internal static class Program
         var configured = Environment.GetEnvironmentVariable("OURSKY_MIC_PROBE_OUT");
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? gitRoot = null;
         while (dir is not null)
         {
             var parent = dir.FullName;
-            if (Directory.Exists(Path.Combine(parent, "tmp")) || Directory.Exists(Path.Combine(parent, ".git")))
-                return Path.Combine(parent, "tmp", "mic-probe");
+            if (Directory.Exists(Path.Combine(parent, "tmp"))) return Path.Combine(parent, "tmp", "mic-probe");
+            if (gitRoot is null && Directory.Exists(Path.Combine(parent, ".git"))) gitRoot = parent;
             dir = dir.Parent;
         }
-        return Path.Combine(Directory.GetCurrentDirectory(), "tmp", "mic-probe");
+        return Path.Combine(gitRoot ?? Directory.GetCurrentDirectory(), "tmp", "mic-probe");
     }
 
     /// <summary>把渲染端点 ID 映射成 NAudio 的 WaveOut 设备号（按 FriendlyName 匹配）。</summary>

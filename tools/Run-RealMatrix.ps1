@@ -127,10 +127,12 @@ if ($privExe -and (Test-Path -LiteralPath $privExe)) {
 # ---- P2-B6 real drawing (Paint + real mouse_strokes) ----
 $drawExe = Find-OurSkyToolExe -Repo $repo -Name 'OurSky.DrawProbe'
 if ($drawExe -and (Test-Path -LiteralPath $drawExe)) {
+    $drawOut = Join-Path $OutputRoot 'draw-probe'
+    $env:OURSKY_DRAW_PROBE_OUT = $drawOut
     $p = Start-Process -FilePath $drawExe -PassThru -WindowStyle Hidden
     if (-not $p.WaitForExit(180000)) { try { $p.Kill() } catch { } ; $drawExit = 124 } else { $drawExit = $p.ExitCode }
-    $workspaceRoot = Split-Path -Parent $repo
-    $drawJson = Join-Path $workspaceRoot 'tmp\draw-probe\draw-probe.json'
+    Remove-Item Env:\OURSKY_DRAW_PROBE_OUT -ErrorAction SilentlyContinue
+    $drawJson = Join-Path $drawOut 'draw-probe.json'
     $report.steps += [ordered]@{ name = 'draw-probe'; exit = $drawExit; json = $drawJson }
     if (Test-Path -LiteralPath $drawJson) {
         $report.draw_probe = (Get-Content -LiteralPath $drawJson -Raw -Encoding UTF8 | ConvertFrom-Json)

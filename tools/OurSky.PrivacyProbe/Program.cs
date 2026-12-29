@@ -175,14 +175,15 @@ internal static class Program
         var configured = Environment.GetEnvironmentVariable("OURSKY_PRIVACY_PROBE_OUT");
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? gitRoot = null;
         while (dir is not null)
         {
             var parent = dir.FullName;
-            if (Directory.Exists(Path.Combine(parent, "tmp")) || Directory.Exists(Path.Combine(parent, ".git")))
-                return Path.Combine(parent, "tmp", "privacy-probe");
+            if (Directory.Exists(Path.Combine(parent, "tmp"))) return Path.Combine(parent, "tmp", "privacy-probe");
+            if (gitRoot is null && Directory.Exists(Path.Combine(parent, ".git"))) gitRoot = parent;
             dir = dir.Parent;
         }
-        return Path.Combine(Directory.GetCurrentDirectory(), "tmp", "privacy-probe");
+        return Path.Combine(gitRoot ?? Directory.GetCurrentDirectory(), "tmp", "privacy-probe");
     }
 
     [StructLayout(LayoutKind.Sequential)]
