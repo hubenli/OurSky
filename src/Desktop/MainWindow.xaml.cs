@@ -47,6 +47,8 @@ public partial class MainWindow : Window
     private bool _stopping;
     private bool _closed;
     private bool _suppressPendingAnnotations;
+    /// <summary>2026-12-29：锁屏暂停后记住「解锁自动恢复观察」，用户停止会话/改选源/其它失败时清除。</summary>
+    private bool _autoResumeOnUnlock;
     private CancellationTokenSource? _pendingAsk;
     private AnnotationOverlayWindow? _overlayWindow;
     private AnnotationSet? _lastAnnotations;
@@ -257,6 +259,7 @@ public partial class MainWindow : Window
 
     private async Task HandleObservationFailureAsync(CaptureFailureReason reason)
     {
+        _autoResumeOnUnlock = reason == CaptureFailureReason.SessionLocked;
         _conversation.Clear();
         _timeline.Clear();
         StopVoice();
@@ -268,7 +271,7 @@ public partial class MainWindow : Window
         ShowMessage(reason switch
         {
             CaptureFailureReason.SourceClosed => "观察源已关闭，请重新选择画面。",
-            CaptureFailureReason.SessionLocked => "锁屏后已暂停观察。解锁后可以重选画面。",
+            CaptureFailureReason.SessionLocked => "锁屏后已暂停观察，解锁后将自动恢复。",
             CaptureFailureReason.SourceMinimized => "观察窗口已最小化。恢复窗口后可以重选。",
             CaptureFailureReason.EmptyOrInvalid => "当前画面不可用，请重选观察源。",
             _ => $"无法继续观察（{reason}）。"
@@ -392,6 +395,7 @@ public partial class MainWindow : Window
             }
 
             token.ThrowIfCancellationRequested();
+            _autoResumeOnUnlock = false;
             await _capture.StartAsync(source, token);
             token.ThrowIfCancellationRequested();
             await _sessions.BeginObservingAsync(source, token);
@@ -431,6 +435,7 @@ public partial class MainWindow : Window
     {
         if (_stopping || _closed) return;
         _stopping = true;
+        _autoResumeOnUnlock = false;
         try
         {
             _startingCapture?.Cancel();
@@ -872,7 +877,12 @@ public partial class MainWindow : Window
                 handled = true;
                 Dispatcher.Invoke(() =>
                 {
-                    if (_sessions.State == SessionLifecycleState.Paused)
+                    if (_sessions.State == SessionLifecycleState.Paused && _autoResumeOnUnlock && _sessions.CurrentSource is { } source)
+                    {
+                        _autoResumeOnUnlock = false;
+                        _ = ResumeObservationAfterUnlockAsync(source);
+                    }
+                    else if (_sessions.State == SessionLifecycleState.Paused)
                         ShowMessage("已解锁，可以重选画面。");
                     RefreshStatus();
                 });
@@ -880,6 +890,32 @@ public partial class MainWindow : Window
         }
 
         return IntPtr.Zero;
+    }
+
+    /// <summary>锁屏解锁后自动恢复同一观察源；失败时保持暂停并提示重选。</summary>
+    private async Task ResumeObservationAfterUnlockAsync(ObservationSource source)
+    {
+        if (_closed || _stopping || _sessions.State != SessionLifecycleState.Paused) return;
+        try
+        {
+            await _capture.StartAsync(source);
+            if (_closed || _stopping || _sessions.State != SessionLifecycleState.Paused)
+            {
+                await _capture.StopAsync();
+                return;
+            }
+            await _sessions.ResumeAsync();
+            ShowMessage($"已解锁，自动恢复观察「{source.DisplayName}」。");
+        }
+        catch (Exception ex)
+        {
+            _autoResumeOnUnlock = false;
+            ShowMessage($"解锁后自动恢复观察失败：{ex.Message}，请重选画面。");
+        }
+        finally
+        {
+            if (!_closed) RefreshStatus();
+        }
     }
 
     private void TryRegisterSessionNotification(IntPtr hwnd)

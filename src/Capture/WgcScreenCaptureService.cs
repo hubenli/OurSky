@@ -19,6 +19,7 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
     private readonly ILogger<WgcScreenCaptureService> _logger;
     private readonly FrameChangeTracker _tracker = new();
     private readonly FrameHistory _history = new();
+    private readonly CaptureRecoveryPolicy _recovery;
     /// <summary>注入的隐私策略；null 表示每次取 <see cref="AgentPrivacyPolicy.Active"/>（与其它消费方同源）。</summary>
     private readonly AgentPrivacyPolicy? _privacyOverride;
     private readonly object _gate = new();
@@ -40,14 +41,24 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
     private bool _disposed;
     private bool _capturing;
     private bool _gdiFallback;
-    private int _frameErrors;
+    private int _gdiErrors;
+    private bool _fatalReported;
     private System.Threading.Timer? _sampleTimer;
     private TypedEventHandler<GraphicsCaptureItem, object>? _closedHandler;
 
     public WgcScreenCaptureService(ILogger<WgcScreenCaptureService> logger, AgentPrivacyPolicy? privacy = null)
+        : this(logger, privacy, null)
+    {
+    }
+
+    internal WgcScreenCaptureService(
+        ILogger<WgcScreenCaptureService> logger,
+        AgentPrivacyPolicy? privacy,
+        CaptureRecoveryPolicy? recovery)
     {
         _logger = logger;
         _privacyOverride = privacy;
+        _recovery = recovery ?? new CaptureRecoveryPolicy();
     }
 
     public bool IsCapturing
@@ -69,6 +80,15 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
 
     public CaptureFailureReason LastFailure { get; private set; }
 
+    /// <summary>当前是否处于 GDI 兜底连续轮询（WGC 故障自动降级，采集仍在继续）。</summary>
+    public bool IsGdiFallback
+    {
+        get { lock (_gate) return _gdiFallback; }
+    }
+
+    /// <summary>WGC 自动重建次数（诊断/长跑用）。</summary>
+    public int WgcRecoveryCount { get; private set; }
+
     public event EventHandler<CaptureFrame>? FrameArrived;
     public event EventHandler<CaptureFailureReason>? CaptureFailed;
 
@@ -79,12 +99,15 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
 
         lock (_gate)
         {
+            var now = DateTimeOffset.UtcNow;
             _active = source;
             _sourceVersion = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
             _tracker.Reset();
             _history.Clear();
             LastFailure = CaptureFailureReason.None;
-            _frameErrors = 0;
+            _gdiErrors = 0;
+            _fatalReported = false;
+            _recovery.Reset(now);
             try
             {
                 if (!WgcInterop.IsCaptureSupported())
@@ -93,7 +116,7 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
                 _gdiFallback = false;
                 _capturing = true;
                 // 4K 整屏每帧约 32 MiB。只按本地识屏节奏取最新帧，避免按显示器刷新率分配大数组。
-                _sampleTimer = new System.Threading.Timer(SampleFrame, _pool, 20, 160);
+                _sampleTimer = new System.Threading.Timer(SampleTick, null, 20, 160);
                 _logger.LogInformation("Capture started for {Source} {W}x{H}", source.Id, _contentWidth, _contentHeight);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -103,8 +126,9 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
                 DisposeWgc_NoLock();
                 _gdiFallback = true;
                 _capturing = true;
-                _frameErrors = 0;
-                _sampleTimer = new System.Threading.Timer(SampleFallbackFrame, null, 20, 200);
+                _gdiErrors = 0;
+                _recovery.NoteGdiFallback(now);
+                _sampleTimer = new System.Threading.Timer(SampleTick, null, 20, 200);
             }
         }
     }
@@ -141,12 +165,11 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
         {
             lock (_gate)
             {
-                _tracker.InvalidateLatest();
-                _history.Clear();
+                if (_disposed || !_capturing || _active is not { } source || !ReferenceEquals(_item, item)) return;
+                var now = DateTimeOffset.UtcNow;
                 LastFailure = CaptureFailureReason.SourceClosed;
+                HandleWgcInvalidation_NoLock(source, CaptureFailureReason.SourceClosed, now);
             }
-            CaptureFailed?.Invoke(this, CaptureFailureReason.SourceClosed);
-            _ = StopAsync();
         };
         item.Closed += _closedHandler;
         _session = _pool.CreateCaptureSession(item);
@@ -268,52 +291,167 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
         }
     }
 
-    private void SampleFrame(object? state)
+    /// <summary>统一采样时钟（2026-12-29）：WGC 160ms / GDI 200ms，同一路径负责看门狗、自愈和重试。</summary>
+    private void SampleTick(object? state)
     {
         if (!Monitor.TryEnter(_gate)) return;
         try
         {
-            if (state is Direct3D11CaptureFramePool pool && pool == _pool)
-                ReadFrame(pool);
-        }
-        finally { Monitor.Exit(_gate); }
-    }
-
-    /// <summary>GDI 兜底连续采集（WGC 启动失败/不支持时）。</summary>
-    private void SampleFallbackFrame(object? state)
-    {
-        if (!Monitor.TryEnter(_gate)) return;
-        try
-        {
-            if (!_gdiFallback || _active is not { } source) return;
-            var frame = GdiScreenCapture.Capture(source, _sourceVersion, out var error);
-            if (frame is null)
+            if (_disposed || !_capturing || _active is not { } source) return;
+            var now = DateTimeOffset.UtcNow;
+            if (_gdiFallback)
             {
-                RecordFrameFailure(new InvalidOperationException("gdi_fallback_failed: " + error));
+                if (WgcInterop.IsCaptureSupported() && _recovery.ShouldRetryWgc(now))
+                {
+                    if (TryRebuildWgc_NoLock(source, CaptureFailureReason.Unknown, now)) return;
+                    _recovery.NoteGdiFallback(now);
+                }
+                SampleGdi_NoLock(source, now);
                 return;
             }
-            _frameErrors = 0;
-            if (_tracker.Ingest(frame, out var publish))
+            if (_recovery.WatchdogExpired(now))
             {
-                _history.Ingest(publish);
-                FrameArrived?.Invoke(this, publish);
+                _logger.LogWarning("WGC watchdog expired for {Source} after {Seconds:0.#}s without a frame; recovering",
+                    source.Id, _recovery.WatchdogTimeout.TotalSeconds);
+                HandleWgcInvalidation_NoLock(source, CaptureFailureReason.Unknown, now);
+                return;
             }
+            if (_pool is { } pool) ReadFrame(pool, now);
+            else HandleWgcInvalidation_NoLock(source, CaptureFailureReason.Unknown, now);
         }
         catch (Exception ex)
         {
-            RecordFrameFailure(ex);
+            if (_gdiFallback) HandleGdiFailure_NoLock(ex);
+            else if (_active is { } source) HandleWgcFrameError_NoLock(ex, source, DateTimeOffset.UtcNow);
         }
         finally { Monitor.Exit(_gate); }
     }
 
-    private void RecordFrameFailure(Exception ex)
+    private void SampleGdi_NoLock(ObservationSource source, DateTimeOffset now)
     {
-        _frameErrors++;
-        _logger.LogWarning(ex, "Frame processing failed ({Errors}/3)", _frameErrors);
-        if (_frameErrors < 3) return; // 单帧偶发错误不终止整个观察流
-        if (_frameErrors > 3) return; // 同一故障链只通知一次，避免每秒重复弹提示
-        LastFailure = CaptureFailureReason.Unknown;
-        CaptureFailed?.Invoke(this, LastFailure);
+        var frame = GdiScreenCapture.Capture(source, _sourceVersion, out var error);
+        if (frame is null)
+        {
+            HandleGdiFailure_NoLock(new InvalidOperationException("gdi_fallback_failed: " + error));
+            return;
+        }
+        _gdiErrors = 0;
+        _recovery.NoteFrameSeen(now);
+        if (_tracker.Ingest(frame, out var publish))
+        {
+            _history.Ingest(publish);
+            FrameArrived?.Invoke(this, publish);
+        }
+        _recovery.NoteFrameSuccess(DateTimeOffset.UtcNow);
+    }
+
+    private void HandleGdiFailure_NoLock(Exception ex)
+    {
+        _gdiErrors++;
+        _logger.LogWarning(ex, "GDI fallback frame failed ({Errors}/3)", _gdiErrors);
+        if (_gdiErrors < 3 || _fatalReported) return;
+        FailFatal_NoLock(CaptureFailureReason.Unknown);
+    }
+
+    private void HandleWgcFrameError_NoLock(Exception ex, ObservationSource source, DateTimeOffset now)
+    {
+        _logger.LogWarning(ex, "WGC frame processing failed ({Errors}/{Threshold})",
+            _recovery.FrameErrors + 1, _recovery.FrameErrorThreshold);
+        if (!_recovery.NoteWgcError()) return;
+        HandleWgcInvalidation_NoLock(source, CaptureFailureReason.Unknown, now);
+    }
+
+    /// <summary>WGC 失效（item.Closed / DeviceLost / 连续异常 / 看门狗）：优先自动重建，不行就切 GDI 继续观察。</summary>
+    private void HandleWgcInvalidation_NoLock(ObservationSource source, CaptureFailureReason reason, DateTimeOffset now)
+    {
+        if (_fatalReported) return;
+        var action = _recovery.Decide(now, IsSourceAlive(source));
+        if (action == CaptureRecoveryAction.RebuildWgc)
+        {
+            if (TryRebuildWgc_NoLock(source, reason, now)) return;
+            EnterGdiFallback_NoLock(source, reason, now);
+            return;
+        }
+        if (action == CaptureRecoveryAction.UseGdi)
+        {
+            EnterGdiFallback_NoLock(source, reason, now);
+            return;
+        }
+        FailFatal_NoLock(CaptureFailureReason.SourceClosed);
+    }
+
+    private bool TryRebuildWgc_NoLock(ObservationSource source, CaptureFailureReason reason, DateTimeOffset now)
+    {
+        try
+        {
+            _logger.LogWarning("Rebuilding WGC capture for {Source} after {Reason}", source.Id, reason);
+            DisposeWgc_NoLock();
+            ReleaseDevice_NoLock();
+            _tracker.InvalidateLatest();
+            _history.Clear();
+            StartWgc_NoLock(source);
+            _gdiFallback = false;
+            _capturing = true;
+            _gdiErrors = 0;
+            _fatalReported = false;
+            WgcRecoveryCount++;
+            _recovery.NoteWgcActive();
+            _recovery.NoteFrameSuccess(now);
+            _sampleTimer?.Change(20, 160);
+            _logger.LogInformation("WGC capture rebuilt for {Source} (total rebuilds={Count})", source.Id, WgcRecoveryCount);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "WGC rebuild failed for {Source}; switching to GDI fallback", source.Id);
+            DisposeWgc_NoLock();
+            ReleaseDevice_NoLock();
+            return false;
+        }
+    }
+
+    private void EnterGdiFallback_NoLock(ObservationSource source, CaptureFailureReason reason, DateTimeOffset now)
+    {
+        DisposeWgc_NoLock();
+        ReleaseDevice_NoLock();
+        _tracker.InvalidateLatest();
+        _history.Clear();
+        _gdiFallback = true;
+        _capturing = true;
+        _gdiErrors = 0;
+        _fatalReported = false;
+        LastFailure = reason == CaptureFailureReason.None ? CaptureFailureReason.Unknown : reason;
+        _recovery.NoteGdiFallback(now);
+        _sampleTimer?.Change(20, 200);
+        _logger.LogWarning("WGC unavailable for {Source} ({Reason}); continuing with GDI fallback", source.Id, reason);
+    }
+
+    private void FailFatal_NoLock(CaptureFailureReason reason)
+    {
+        if (_fatalReported) return;
+        _fatalReported = true;
+        _capturing = false;
+        _tracker.InvalidateLatest();
+        _history.Clear();
+        LastFailure = reason;
+        try { _sampleTimer?.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
+        _logger.LogWarning("Capture stopped permanently for {Source}: {Reason}", _active?.Id, reason);
+        CaptureFailed?.Invoke(this, reason);
+    }
+
+    private void ReleaseDevice_NoLock()
+    {
+        try { (_winRtDevice as IDisposable)?.Dispose(); } catch { }
+        _winRtDevice = null;
+        try { _d3d?.Dispose(); } catch { }
+        _d3d = null;
+    }
+
+    private static bool IsSourceAlive(ObservationSource source)
+    {
+        if (source.Kind == ObservationSourceKind.Display) return true;
+        var hwnd = ObservationSourceEnumerator.TryResolveWindow(source);
+        return hwnd != IntPtr.Zero && IsWindow(hwnd);
     }
 
     private static Direct3D11CaptureFrame? TakeLatest(Direct3D11CaptureFramePool pool)
@@ -326,12 +464,13 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
         return second;
     }
 
-    private void ReadFrame(Direct3D11CaptureFramePool sender)
+    private void ReadFrame(Direct3D11CaptureFramePool sender, DateTimeOffset now)
     {
         try
         {
             using var frame = TakeLatest(sender);
             if (frame is null || _d3d is null || _active is not { } source || sender != _pool) return;
+            _recovery.NoteFrameSeen(now);
             var sourceVersion = _sourceVersion;
 
             // 尺寸变化时重建池
@@ -344,6 +483,13 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
                     DirectXPixelFormat.B8G8R8A8UIntNormalized,
                     2,
                     frame.ContentSize);
+            }
+            // 分辨率/DPI/主屏原点可能随显示设置变化；每帧刷新显示器几何，窗口则每帧取窗口变换。
+            if (source.Kind == ObservationSourceKind.Display)
+            {
+                var hmon = ObservationSourceEnumerator.TryResolveMonitor(source);
+                if (hmon == IntPtr.Zero) hmon = MonitorFromPoint(default, 1);
+                FillMonitorGeometry(hmon);
             }
 
             using var surfaceTex = CreateSharpDxTexture(frame.Surface);
@@ -429,11 +575,12 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
                 _history.Ingest(publish);
                 FrameArrived?.Invoke(this, publish);
             }
-            _frameErrors = 0;
+            _recovery.NoteFrameSuccess(DateTimeOffset.UtcNow);
         }
         catch (Exception ex)
         {
-            RecordFrameFailure(ex);
+            if (_active is { } source) HandleWgcFrameError_NoLock(ex, source, DateTimeOffset.UtcNow);
+            else _logger.LogWarning(ex, "WGC frame processing failed without an active source");
         }
     }
 
@@ -452,9 +599,12 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
         DisposeWgc_NoLock();
         _gdiFallback = false;
         _capturing = false;
-        _frameErrors = 0;
+        _gdiErrors = 0;
+        _fatalReported = false;
         _active = null;
         _tracker.Reset();
+        _history.Clear();
+        _recovery.Reset(DateTimeOffset.UtcNow);
     }
 
     private void FillMonitorGeometry(IntPtr hmon)
@@ -517,6 +667,10 @@ public sealed class WgcScreenCaptureService : IScreenCaptureService
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
