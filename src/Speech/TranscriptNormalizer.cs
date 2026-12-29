@@ -67,10 +67,24 @@ internal static partial class TranscriptNormalizer
     [
         ("最大贯穿口", "最大化窗口"),
         ("打开的清单", "打开记事本"),
-        ("当我打开听罢由", "帮我打开记事本"),
-        ("打开听罢由", "打开记事本"),
-        ("听罢由", "记事本"),
-        ("当我打开", "帮我打开")
+        ("当我打开听罢由", "帮我打开QQ"),
+        ("打开听罢由", "打开QQ"),
+        ("听罢由", "QQ"),
+        ("当我打开的信贷", "帮我打开记事本"),
+        ("当我打开", "帮我打开"),
+        ("把字幕条大", "把字幕调大"),
+        ("今后享有现在", "屏幕上有什么"),
+        ("在近代修筑你好", "在记事本输入你好"),
+        ("听切", "停止"),
+        ("当以下", "等一下")
+    ];
+
+    /// <summary>命令线索词：本地 SAPI 置信度普遍偏低，只有规范化后确实像桌面指令时才允许按命令下限放行。</summary>
+    private static readonly string[] CommandCues =
+    [
+        "打开", "关闭", "最大化", "最小化", "停止", "取消", "暂停", "继续", "等一下",
+        "截图", "截屏", "清除", "删除", "保存", "发送", "输入", "搜索", "播放", "开始",
+        "调大", "调小", "字幕", "屏幕", "音量", "亮度", "看屏"
     ];
 
     private static readonly string[] Fillers =
@@ -131,5 +145,15 @@ internal static partial class TranscriptNormalizer
         if (letters.Length == 0) return true;
         var stripped = LeadingFiller().Replace(letters, "");
         return stripped.Length == 0 || Fillers.Contains(letters, StringComparer.Ordinal);
+    }
+
+    /// <summary>规范化文本是否为保守可接受的桌面命令（供本地识别低置信度命令放行；不是完整意图判定）。</summary>
+    public static bool LooksLikeCommand(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var normalized = Normalize(text).Text;
+        if (normalized.Length is < 2 or > 40 || IsOnlyFiller(normalized)) return false;
+        if (Hotwords.Any(h => normalized.Contains(h, StringComparison.OrdinalIgnoreCase))) return true;
+        return CommandCues.Any(cue => normalized.Contains(cue, StringComparison.Ordinal));
     }
 }

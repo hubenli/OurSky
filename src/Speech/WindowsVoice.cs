@@ -20,6 +20,9 @@ internal static class WindowsVoice
     /// <summary>本地听写阈值（WindowsVoice.Recognize 使用；低于此值不提交）。</summary>
     public const float ConfidenceThreshold = 0.16f;
 
+    /// <summary>规范化后确认为桌面命令时使用的低置信度下限（SAPI 中文听写常给出 0.01–0.14）。</summary>
+    public const float CommandConfidenceFloor = 0.01f;
+
     public static string Recognize(byte[] wav, CancellationToken token)
         => RecognizeDetailed(wav, token).Text;
 
@@ -40,11 +43,26 @@ internal static class WindowsVoice
         token.ThrowIfCancellationRequested();
         if (result is null)
             return new LocalRecognition("", "", 0f, BelowThreshold: false, NoSpeech: true);
-        var raw = result.Text?.Trim() ?? "";
-        var confidence = result.Confidence;
-        // Windows 中文自由听写的分值通常偏低。强制保留本机授权流程，低于阈值时不提交。
-        if (confidence >= ConfidenceThreshold) return new LocalRecognition(raw, raw, confidence, false, false);
-        return new LocalRecognition("", raw, confidence, BelowThreshold: true, NoSpeech: raw.Length == 0);
+        return Evaluate(result.Text, result.Confidence);
+    }
+
+    /// <summary>
+    /// 本地识别结果评估（2026-12-30）：先做领域同音纠错/去语气词，再判定。
+    /// SAPI 中文自由听写置信度普遍偏低（0.01–0.14），但规范化后若明确是桌面命令，
+    /// 按 CommandConfidenceFloor 放行；普通自由文本仍要求 0.16，避免噪声被当指令执行。
+    /// </summary>
+    internal static LocalRecognition Evaluate(string? rawText, float confidence)
+    {
+        var raw = rawText?.Trim() ?? "";
+        if (raw.Length == 0)
+            return new LocalRecognition("", "", confidence, BelowThreshold: true, NoSpeech: true);
+        var normalized = TranscriptNormalizer.Normalize(raw).Text;
+        if (normalized.Length == 0 || TranscriptNormalizer.IsOnlyFiller(normalized))
+            return new LocalRecognition("", raw, confidence, BelowThreshold: true, NoSpeech: false);
+        if (confidence >= ConfidenceThreshold
+            || (confidence >= CommandConfidenceFloor && TranscriptNormalizer.LooksLikeCommand(normalized)))
+            return new LocalRecognition(normalized, raw, confidence, BelowThreshold: false, NoSpeech: false);
+        return new LocalRecognition("", raw, confidence, BelowThreshold: true, NoSpeech: false);
     }
 
     public static byte[] Synthesize(string text, CancellationToken token)

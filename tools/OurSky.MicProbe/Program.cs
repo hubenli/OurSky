@@ -22,6 +22,7 @@ internal static class Program
         var seconds = 3.0;
         var outDir = ResolveOutDir();
         var speakText = "";
+        var ttsMatrix = false;
         string? captureDeviceId = null;
         string? renderDeviceId = null;
         string? recognizeFile = null;
@@ -36,6 +37,7 @@ internal static class Program
             if (args[i] == "--recognize-file" && i + 1 < args.Length) recognizeFile = args[i + 1];
             if (args[i] == "--asr-matrix" && i + 1 < args.Length) recognizeFile = args[i + 1]; // 语法糖：同一文件
             if (args[i] == "--save-wav" && i + 1 < args.Length) saveWavDir = args[i + 1];
+            if (args[i] == "--tts-matrix") ttsMatrix = true;
         }
         Directory.CreateDirectory(outDir);
         var report = new Dictionary<string, object?>
@@ -44,6 +46,48 @@ internal static class Program
             ["os"] = Environment.OSVersion.VersionString,
             ["speak_text"] = string.IsNullOrWhiteSpace(speakText) ? null : speakText
         };
+        if (ttsMatrix)
+        {
+            // 离线 TTS 回归矩阵：同一批 V-1 句子合成 → 产品本地识别路径；不保存 WAV、不调用麦克风/云端。
+            string[] phrases = ["打开记事本", "打开微信", "打开浏览器", "最大化窗口", "帮我打开QQ", "停止", "等一下", "把字幕调大", "屏幕上有什么", "在记事本输入你好"];
+            var rows = new List<object>();
+            var correct = 0;
+            foreach (var phrase in phrases)
+            {
+                var wav = WindowsVoice.Synthesize(phrase, default);
+                var detail = WindowsVoice.RecognizeDetailed(wav, default);
+                var expected = OurSky.Speech.TranscriptNormalizer.Normalize(phrase).Text;
+                var got = detail.Text;
+                if (got == expected) correct++;
+                rows.Add(new
+                {
+                    phrase,
+                    raw_text = detail.RawText,
+                    raw_confidence = Math.Round(detail.RawConfidence, 4),
+                    below_threshold = detail.BelowThreshold,
+                    no_speech = detail.NoSpeech,
+                    final_text = got,
+                    expected,
+                    correct = got == expected
+                });
+            }
+            report["tts_matrix"] = rows;
+            report["correct"] = correct;
+            report["total"] = phrases.Length;
+            var mpath = Path.Combine(outDir, "tts-matrix.json");
+            await File.WriteAllTextAsync(mpath, JsonSerializer.Serialize(report, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }));
+            Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }));
+            Console.WriteLine("report=" + mpath);
+            return 0;
+        }
         if (!string.IsNullOrWhiteSpace(recognizeFile))
         {
             // 直接走产品识别路径（WindowsVoice.Recognize），并给出原始结果/置信度与格式信息。
@@ -62,7 +106,7 @@ internal static class Program
                 {
                     recognized = text.Length > 0,
                     confidence_below_threshold = raw.Confidence < 0.16,
-                    note = "WindowsVoice.Recognize 完整路径；阈值 0.16 在 WindowsVoice.cs 内。"
+                    note = "WindowsVoice.Recognize 完整路径；普通文本阈值 0.16，规范化桌面命令下限 0.01（WindowsVoice.cs）。"
                 };
             }
             catch (Exception ex)
