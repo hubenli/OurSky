@@ -10,6 +10,7 @@ using OurSky.Annotations;
 using OurSky.Automation.Execution;
 using OurSky.Capture;
 using OurSky.Desktop;
+using OurSky.ProbeHost;
 using OurSky.Sessions;
 
 namespace OurSky.S1Probe;
@@ -46,9 +47,10 @@ internal static class Program
     }
 
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
+        if (args.Length > 0 && args[0] == ProbeWindowHost.Arg) return ProbeWindowHost.Run();
         Directory.CreateDirectory(OutDir);
         try
         {
@@ -97,8 +99,10 @@ internal static class Program
         await Task.Delay(1000);
         var s0 = capture.Stats; var h0 = capture.History.Count;
         var frameBefore = capture.History.Latest;
-        var notepad = StartNotepad();
-        await Task.Delay(1500);
+        // 2026-12-29：测试只使用独立进程的纯内存探针窗口，不再启动记事本、不写任何文件。
+        var host = ProbeWindowHost.Start();
+        var window = ProbeWindowHost.WaitForWindow(host);
+        await Task.Delay(1200);
         var s1 = capture.Stats; var h1 = capture.History.Count;
         var frameAfter = capture.History.Latest;
         Report["s1a_frameHistory"] = new Dictionary<string, object?>
@@ -113,8 +117,7 @@ internal static class Program
             ["transform"] = frameAfter is null ? null : new { frameAfter.Transform.ScaleX, frameAfter.Transform.DpiScaleX, frameAfter.Transform.DesktopOriginX }
         };
 
-        var window = DesktopController.FindWindow("记事本") ?? DesktopController.FindWindow("Notepad");
-        Report["notepad"] = window is null ? "not_found"
+        Report["probeWindow"] = window is null ? "not_found"
             : new { window.Title, window.Path, window.ProcessId, hwnd = window.Handle.ToInt64() };
         if (window is not null)
         {
@@ -128,8 +131,8 @@ internal static class Program
         if (window is not null) Report["s1e_realClick"] = await RealClickProbeAsync(window);
         Report["s1_switches"] = await SwitchProbeAsync(frameAfter);
 
-        Report["notepadAlive"] = !notepad.HasExited;
-        if (!notepad.HasExited) { try { notepad.Kill(entireProcessTree: true); } catch { } }
+        Report["probeHostAlive"] = !host.HasExited;
+        ProbeWindowHost.Close(host);
         await capture.StopAsync();
     }
 
@@ -273,7 +276,7 @@ internal static class Program
             GetCursorPos(out var pt);
             result["cursorAfter"] = new { pt.X, pt.Y };
             result["cursorMatchesTarget"] = Math.Abs(pt.X - cx) <= 3 && Math.Abs(pt.Y - cy) <= 3;
-            result["foregroundStillNotepad"] = GetForegroundWindow() == window.Handle;
+            result["foregroundStillTarget"] = GetForegroundWindow() == window.Handle;
         }
         catch (Exception ex) { result["error"] = ex.GetType().Name + ": " + ex.Message; }
         return result;
@@ -439,10 +442,6 @@ internal static class Program
         for (var i = 0; i + 1 < kv.Length; i += 2) dict[kv[i].ToString()!] = kv[i + 1];
         return JsonDocument.Parse(JsonSerializer.Serialize(dict)).RootElement;
     }
-
-    private static Process StartNotepad() => Process.Start(new ProcessStartInfo(
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"))
-    { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Normal })!;
 
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }

@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\OurSky.App.csproj" />
+    <Compile Include="..\ProbeWindowHost.cs" Link="ProbeWindowHost.cs" />
   </ItemGroup>
 </Project>
