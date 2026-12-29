@@ -1,0 +1,17 @@
+<Window x:Class="OurSky.Desktop.LiveCaptionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="OurSky 字幕" Width="560" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" ShowActivated="False" Focusable="False" IsHitTestVisible="False"
+        ResizeMode="NoResize" Topmost="True" UseLayoutRounding="True" FontFamily="Segoe UI">
+  <Border Background="#F11A2433" BorderBrush="#617286" BorderThickness="1" CornerRadius="10"
+          Padding="11,9">
+    <DockPanel>
+      <Border DockPanel.Dock="Left" CornerRadius="1.5" Background="#73E2C1" Width="3" Margin="0,1,10,1"/>
+      <TextBlock x:Name="CaptionText" Foreground="#FAFCFF" FontSize="15" TextWrapping="Wrap"
+                 TextTrimming="CharacterEllipsis" LineHeight="22" LineStackingStrategy="BlockLineHeight"
+                 MaxHeight="88" AutomationProperties.LiveSetting="Polite"/>
+    </DockPanel>
+  </Border>
+</Window>

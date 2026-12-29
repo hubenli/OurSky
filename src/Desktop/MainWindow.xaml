@@ -1,0 +1,232 @@
+<Window x:Class="OurSky.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="OurSky" Width="548" SizeToContent="Height"
+        WindowStartupLocation="Manual" WindowStyle="None" AllowsTransparency="True"
+        ResizeMode="NoResize" Topmost="True" ShowActivated="False" ShowInTaskbar="True"
+        Background="Transparent" FontFamily="Segoe UI" FontSize="13"
+        UseLayoutRounding="True" PreviewKeyDown="Window_OnPreviewKeyDown">
+  <Window.Resources>
+    <SolidColorBrush x:Key="MutedBrush" Color="#B8C5D4"/>
+    <SolidColorBrush x:Key="TextBrush" Color="#F0F5FC"/>
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="Background" Value="#243244"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Chrome" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                    CornerRadius="7" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Chrome" Property="BorderBrush" Value="#8499AE"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Chrome" Property="BorderBrush" Value="#73E2C1"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Chrome" Property="Opacity" Value="0.75"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Chrome" Property="Opacity" Value="0.38"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <StackPanel x:Name="LiveShell" Margin="8,3">
+    <Border x:Name="LiveBar" Background="#111A28" BorderBrush="#3E5066" BorderThickness="1"
+            CornerRadius="13" Padding="9,6" Height="52" Cursor="SizeAll"
+            MouseLeftButtonDown="LiveBar_OnMouseLeftButtonDown">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Border x:Name="ObservationIndicator" CornerRadius="8" Background="#203144"
+                Margin="0,1,8,1" Padding="8,0" ToolTip="尚未开始观察"
+                AutomationProperties.Name="观察状态">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Ellipse x:Name="ObservationDot" Width="7" Height="7" Fill="#9CADC0" Margin="0,0,6,0"/>
+            <TextBlock x:Name="ObservationLabel" Text="OurSky" FontWeight="SemiBold" FontSize="12"
+                       Foreground="{StaticResource TextBrush}"/>
+          </StackPanel>
+        </Border>
+        <Grid Grid.Column="1" Margin="0,2,8,2">
+          <TextBox x:Name="InputBox" Background="#1C293A" Foreground="{StaticResource TextBrush}" Cursor="IBeam"
+                   BorderBrush="#34465C" CaretBrush="#73E2C1" Padding="8,0"
+                   AcceptsReturn="False" VerticalContentAlignment="Center"
+                   AutomationProperties.Name="输入问题或指令" PreviewKeyDown="InputBox_OnPreviewKeyDown"/>
+          <TextBlock x:Name="InputHintText" Text="输入问题或指令" Foreground="{StaticResource MutedBrush}"
+                     Margin="9,0" VerticalAlignment="Center" IsHitTestVisible="False">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Text, ElementName=InputBox}" Value="">
+                    <Setter Property="Visibility" Value="Visible"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="MicButton" Width="34" Padding="0" ToolTip="开启连续语音"
+                  AutomationProperties.Name="连续语音" Click="MicButton_OnClick" Margin="0,0,6,0">
+            <Path Data="M 5,4 A 3,3 0 0,1 11,4 L 11,9 A 3,3 0 0,1 5,9 Z M 2,8 L 2,9 A 6,6 0 0,0 14,9 L 14,8 M 8,15 L 8,18 M 5,18 L 11,18"
+                  Stroke="#E3F6FC" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Button>
+          <Button x:Name="SendButton" Width="32" Padding="0" ToolTip="发送 (Enter)"
+                  AutomationProperties.Name="发送" Click="SendButton_OnClick" Margin="0,0,6,0">
+            <Path Data="M 2,9 L 8,3 L 14,9 M 8,3 L 8,15" Stroke="#73E2C1" StrokeThickness="1.7"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+          </Button>
+          <Grid Margin="0,0,6,0">
+            <Button x:Name="StartButton" Content="看屏" Background="#28424B"
+                    ToolTip="直接观察整个主屏幕，也可以直接输入看屏问题"
+                    AutomationProperties.Name="观察整个主屏幕" Click="StartButton_OnClick"/>
+            <Button x:Name="StopButton" Visibility="Collapsed" Background="#482837"
+                    AutomationProperties.Name="停止会话" ToolTip="停止会话（Esc）"
+                    Click="StopButton_OnClick">
+              <StackPanel Orientation="Horizontal">
+                <Rectangle Width="7" Height="7" RadiusX="1" RadiusY="1"
+                           Fill="#FFACB9" Margin="0,0,6,0"/>
+                <TextBlock Text="停止"/>
+              </StackPanel>
+            </Button>
+          </Grid>
+          <Button x:Name="DetailsButton" Width="32" Padding="0" ToolTip="展开会话详情"
+                  AutomationProperties.Name="会话详情" Click="DetailsButton_OnClick">
+            <Path Data="M 2,4 L 7,9 L 12,4" Stroke="#D2DEEA" StrokeThickness="1.7"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border x:Name="DesktopTaskPanel" Visibility="Collapsed" Margin="0,6,0,0"
+            Background="#142030" BorderBrush="#4D887F" BorderThickness="1" CornerRadius="13" Padding="13">
+      <StackPanel TextElement.Foreground="{StaticResource TextBrush}">
+        <TextBlock x:Name="DesktopTaskTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <ScrollViewer x:Name="DesktopSummaryScroll" MaxHeight="210" VerticalScrollBarVisibility="Auto" Margin="0,6">
+          <TextBlock x:Name="DesktopTaskSummary" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+        </ScrollViewer>
+        <DockPanel>
+          <Button x:Name="AllowDesktopButton" DockPanel.Dock="Right" Content="确认此关键步骤"
+                  Background="#785030" Click="AllowDesktopButton_OnClick"/>
+          <Button x:Name="CancelDesktopButton" DockPanel.Dock="Right" Content="取消" Margin="0,0,6,0"
+                  Click="CancelDesktopButton_OnClick"/>
+          <TextBlock Text="Esc 停止" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+
+    <Border x:Name="DetailsPanel" Visibility="Collapsed" Margin="0,6,0,0"
+            Background="#142030" BorderBrush="#3E5066" BorderThickness="1" CornerRadius="13" Padding="13">
+      <ScrollViewer x:Name="DetailsScroll" MaxHeight="530" Focusable="False"
+                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,6,0" TextElement.Foreground="{StaticResource TextBrush}">
+          <DockPanel>
+            <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="退出" Click="CloseButton_OnClick"/>
+            <Button x:Name="SettingsButton" DockPanel.Dock="Right" Content="设置" Margin="0,0,6,0"
+                    Click="SettingsButton_OnClick"/>
+            <TextBlock x:Name="StatusText" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          </DockPanel>
+          <Border Background="#1B2B3E" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+            <StackPanel>
+              <TextBlock Text="应用控制 · 完全权限（默认直接执行）" FontWeight="SemiBold"/>
+              <TextBlock x:Name="PermissionHint" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"/>
+              <TextBlock Text="鼠标操作时暂停，停稳 1.5 秒后核对再继续。Esc 终止任务。" TextWrapping="Wrap" Foreground="#73E2C1"/>
+            </StackPanel>
+          </Border>
+          <TextBlock x:Name="SourceSummary" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+          <TextBlock x:Name="VoiceStatusText" Margin="0,2,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+          <TextBlock x:Name="UsageText" Margin="0,2,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Visibility="Collapsed"/>
+          <ProgressBar x:Name="MicLevel" Height="4" Maximum="1" Margin="0,3,0,3" Visibility="Collapsed"
+                       Foreground="#73E2C1" AutomationProperties.Name="麦克风输入电平"/>
+          <TextBlock x:Name="VoiceIssueText" TextWrapping="Wrap" Foreground="#FFCB93"/>
+          <TextBlock x:Name="TranscriptText" TextWrapping="Wrap" Foreground="#73E2C1"/>
+          <TextBlock x:Name="HotkeyTipText" Margin="0,2,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+          <WrapPanel Margin="0,9,0,0">
+            <Button x:Name="ReselectButton" Content="指定窗口或屏幕" Margin="0,0,6,4" Click="ReselectButton_OnClick"/>
+            <Button x:Name="ClearAnnotationsButton" Content="清除标注" Margin="0,0,6,4" Click="ClearAnnotationsButton_OnClick"/>
+            <Button x:Name="HideButton" Content="隐藏浮条" Margin="0,0,6,4" Click="HideButton_OnClick"/>
+          </WrapPanel>
+
+          <TextBlock Text="最近答复" FontWeight="SemiBold" Margin="0,10,0,5"/>
+          <TextBlock x:Name="ReplyText" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                     Text="直接输入「打开 QQ」「最大化记事本」「在记事本输入：你好」或「屏幕上有什么」。"/>
+
+          <StackPanel x:Name="PlanPreviewPanel" Visibility="Collapsed" Margin="0,10,0,0">
+            <TextBlock Text="计划预览 · 只读" FontWeight="SemiBold"/>
+            <Border Margin="0,5,0,0" Background="#1B2B3E" CornerRadius="7" Padding="9">
+              <TextBlock x:Name="PlanPreviewText" TextWrapping="Wrap" FontSize="12"/>
+            </Border>
+          </StackPanel>
+
+          <Border x:Name="TaskPanel" Visibility="Collapsed" Margin="0,10,0,0"
+                  BorderBrush="#465970" BorderThickness="1" Background="#1B2B3E" CornerRadius="9" Padding="9">
+            <StackPanel>
+              <DockPanel>
+                <TextBlock x:Name="TaskStateText" DockPanel.Dock="Right" Margin="8,0,0,0"
+                           FontWeight="SemiBold" Foreground="#73E2C1" VerticalAlignment="Center"/>
+                <TextBlock FontWeight="SemiBold" Text="受控演示任务" VerticalAlignment="Center"/>
+              </DockPanel>
+              <TextBlock x:Name="TaskHintText" Margin="0,5,0,0" FontSize="12"
+                         Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+              <TextBlock x:Name="TaskPlanText" Margin="0,5,0,0" TextWrapping="Wrap" FontSize="12"/>
+
+              <Border x:Name="SensitivePanel" Visibility="Collapsed" Margin="0,8,0,0" CornerRadius="7"
+                      Background="#352B26" BorderBrush="#D3A76B" BorderThickness="1" Padding="8">
+                <StackPanel>
+                  <TextBlock FontWeight="SemiBold" Foreground="#FFE0AC" Text="此步骤需要单独确认"/>
+                  <TextBlock x:Name="SensitiveSummaryText" Margin="0,5,0,0" FontSize="12"
+                             Foreground="#FFF0D5" TextWrapping="Wrap"/>
+                  <WrapPanel HorizontalAlignment="Right" Margin="0,7,0,0">
+                    <Button x:Name="RejectSensitiveButton" Content="拒绝此步骤" Margin="0,0,6,0"
+                            Click="RejectSensitiveButton_OnClick"/>
+                    <Button x:Name="ConfirmSensitiveButton" Content="确认执行此步骤" FontWeight="SemiBold"
+                            Background="#785030" Click="ConfirmSensitiveButton_OnClick"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
+
+              <WrapPanel Margin="0,8,0,0">
+                <Button x:Name="ApproveTaskButton" Content="批准并执行" Margin="0,0,6,4"
+                        Click="ApproveTaskButton_OnClick"/>
+                <Button x:Name="RejectTaskButton" Content="拒绝计划" Margin="0,0,6,4" Click="RejectTaskButton_OnClick"/>
+                <Button x:Name="PauseTaskButton" Content="暂停" Margin="0,0,6,4" Click="PauseTaskButton_OnClick"/>
+                <Button x:Name="ResumeTaskButton" Content="继续" Margin="0,0,6,4" Click="ResumeTaskButton_OnClick"/>
+                <Button x:Name="CancelTaskButton" Content="取消任务" Margin="0,0,0,4" Click="CancelTaskButton_OnClick"/>
+              </WrapPanel>
+              <TextBlock x:Name="TaskFeedbackText" Margin="0,3,0,0" FontSize="12" TextWrapping="Wrap"/>
+            </StackPanel>
+          </Border>
+
+          <Expander Header="开发演示与诊断" Margin="0,10,0,0" Foreground="{StaticResource MutedBrush}">
+            <StackPanel Margin="0,6,0,0">
+              <TextBlock x:Name="SourceText" TextWrapping="Wrap" FontSize="11"/>
+              <TextBlock x:Name="TurnText" FontSize="11" TextWrapping="Wrap"/>
+              <WrapPanel Margin="0,5,0,0">
+                <Button x:Name="DemoAnnotateButton" Content="演示画框" Margin="0,0,6,4" Click="DemoAnnotate_OnClick"/>
+                <Button x:Name="ControlledDemoButton" Content="受控演示" Margin="0,0,6,4" Click="ControlledDemoButton_OnClick"/>
+              </WrapPanel>
+            </StackPanel>
+          </Expander>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </StackPanel>
+</Window>

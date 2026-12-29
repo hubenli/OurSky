@@ -1,0 +1,85 @@
+<Window x:Class="OurSky.Desktop.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="OurSky 设置"
+        Height="860"
+        Width="560"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+  <DockPanel Margin="12">
+    <ScrollViewer DockPanel.Dock="Top" MaxHeight="610" VerticalScrollBarVisibility="Auto">
+    <StackPanel>
+      <TextBlock FontSize="16" FontWeight="SemiBold" Text="模型（可保存多个，切换后点「应用」生效）"/>
+      <ComboBox x:Name="ModelPicker" DisplayMemberPath="Name" Margin="0,6,0,4"
+                SelectionChanged="ModelPicker_OnSelectionChanged"
+                AutomationProperties.Name="模型选择"/>
+      <TextBlock x:Name="ModelStatusText" Foreground="#FF555555" TextWrapping="Wrap" Margin="0,0,0,6"/>
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+        <Button Content="新建" Click="NewModel_OnClick" Margin="0,0,6,0"/>
+        <Button Content="保存并设为当前" Click="SaveModel_OnClick" Margin="0,0,6,0"/>
+        <Button Content="删除" Click="DeleteModel_OnClick"/>
+      </StackPanel>
+      <Grid Margin="0,0,0,6">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="96"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Grid.Row="0" VerticalAlignment="Center" Text="配置名称"/>
+        <TextBox Grid.Row="0" Grid.Column="1" x:Name="ModelNameBox" Margin="0,2" Padding="4"
+                 AutomationProperties.Name="模型配置名称"/>
+        <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="服务地址"/>
+        <TextBox Grid.Row="1" Grid.Column="1" x:Name="ModelBaseUrlBox" Margin="0,2" Padding="4"
+                 AutomationProperties.Name="模型服务地址"/>
+        <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="接口路径"/>
+        <TextBox Grid.Row="2" Grid.Column="1" x:Name="ModelPathBox" Margin="0,2" Padding="4"
+                 AutomationProperties.Name="模型接口路径"/>
+        <TextBlock Grid.Row="3" VerticalAlignment="Center" Text="模型名称"/>
+        <TextBox Grid.Row="3" Grid.Column="1" x:Name="ModelNameValueBox" Margin="0,2" Padding="4"
+                 AutomationProperties.Name="模型名称"/>
+        <TextBlock Grid.Row="4" VerticalAlignment="Center" Text="最大输出 tokens"/>
+        <TextBox Grid.Row="4" Grid.Column="1" x:Name="MaxTokensBox" Margin="0,2" Padding="4" Width="120"
+                 HorizontalAlignment="Left" AutomationProperties.Name="最大输出 tokens"/>
+      </Grid>
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+        <CheckBox x:Name="ThinkingEnabledBox" Content="思考模式（thinking）" Margin="0,0,16,0"/>
+        <CheckBox x:Name="NativeToolsBox" Content="原生工具调用（半选=自动，勾选=支持，不选=不支持/JSON 信封）"
+                  IsThreeState="True" ToolTip="自动：先尝试原生 tools，失败自动降级 JSON；支持：直接原生；不支持：直接 JSON 信封"/>
+      </StackPanel>
+      <TextBlock TextWrapping="Wrap" Foreground="#FF555555" Margin="0,0,0,10"
+                 Text="以上参数会随配置保存到本机（不含密钥）；密钥只在本次运行内按配置分别记住，切换模型后若该模型没输入过密钥，需要在下方重新填写。"/>
+      <TextBlock FontSize="16" FontWeight="SemiBold" Text="看屏方式"/>
+      <TextBlock Margin="0,6,0,12" TextWrapping="Wrap" Text="默认使用 Windows 本地文字识别。启用云端后，问题和复杂指令会发给下方服务。看屏和操作电脑时会按步骤发送当前画面的单帧截图，可能产生费用。"/>
+      <CheckBox x:Name="CloudEnabled" FontWeight="SemiBold" Content="启用 DeepSeek 对话、看屏和任务规划"/>
+      <TextBlock x:Name="KeyHint" Margin="0,6" TextWrapping="Wrap"/>
+      <PasswordBox x:Name="VisionKey" MaxLength="512" Padding="6" AutomationProperties.Name="DeepSeek API 密钥"
+                   PasswordChanged="VisionKey_OnPasswordChanged"/>
+      <TextBlock x:Name="ErrorText" Foreground="Firebrick" Margin="0,4" TextWrapping="Wrap"/>
+      <TextBlock FontSize="16" FontWeight="SemiBold" Text="连续语音" Margin="0,4,0,8"/>
+      <ComboBox x:Name="MicrophonePicker" DisplayMemberPath="Name" Margin="0,0,0,8"
+                AutomationProperties.Name="麦克风输入设备"/>
+      <CheckBox x:Name="CloudVoice" Content="使用云端语音，按句上传音频和需要播报的文字"/>
+      <TextBlock x:Name="SpeechKeyHint" Margin="0,5,0,2" TextWrapping="Wrap" Foreground="#FF555555"/>
+      <PasswordBox x:Name="SpeechKey" MaxLength="512" Padding="6" AutomationProperties.Name="云端语音密钥"/>
+      <CheckBox x:Name="ReadAloud" Content="开麦后朗读回复，支持插话" Margin="0,7,0,4"/>
+      <TextBlock TextWrapping="Wrap" Margin="0,0,0,10" Text="取消云端语音可使用 Windows 本地识别与播报。仅点击麦克风后开始录音。使用耳机可减少回声误触。"/>
+      <TextBlock FontWeight="SemiBold" Margin="0,0,0,8" Text="服务地址和模型"/>
+    </StackPanel>
+    </ScrollViewer>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Content="取消" IsCancel="True" Padding="18,5" Margin="0,0,8,0"/>
+      <Button Content="应用" Click="Apply_OnClick" Padding="18,5"/>
+    </StackPanel>
+    <TextBox x:Name="ConfigText"
+             IsReadOnly="True"
+             TextWrapping="Wrap"
+             VerticalScrollBarVisibility="Auto"
+             FontFamily="Consolas"/>
+  </DockPanel>
+</Window>
